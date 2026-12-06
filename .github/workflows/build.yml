@@ -1,0 +1,92 @@
+name: Build Windows All In One x64
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, master]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check source package
+        shell: pwsh
+        run: |
+          foreach ($path in @('HUONG-DAN-V5.4.md', 'src/render_scale.h', 'tests/game_update_protocol_test.c', 'CMakeLists.txt', 'installer/bundle.iss', 'src/vram_recovery.h', 'src/xt_recovery.h', 'tests/xt_recovery_mock_test.c')) {
+            if (-not (Test-Path $path -PathType Leaf)) { throw "Missing required source file: $path" }
+          }
+      - name: Verify exact embedded RenderScaleDX11 1.1 binary
+        shell: pwsh
+        run: |
+          $raw = Get-Content -LiteralPath src/render_scale.h -Raw
+          $match = [regex]::Match($raw, '(?s)static const BYTE rs_dll_bytes\[\]=\{(.*?)\};')
+          if (-not $match.Success) { throw 'Embedded DLL missing' }
+          [byte[]]$bytes = @([regex]::Matches($match.Groups[1].Value, '0x([0-9a-f]{2})') | ForEach-Object { [Convert]::ToByte($_.Groups[1].Value,16) })
+          $hash = [Convert]::ToHexString([System.Security.Cryptography.SHA256]::HashData($bytes)).ToLowerInvariant()
+          if ($bytes.Length -ne 22528 -or $hash -ne 'f7b254eab58124c224cc954985f1e6270c2c14aaddfe348bb2dd5e3eb279c5f1') { throw 'Embedded DLL hash mismatch' }
+      - name: Configure C project
+        run: cmake -S . -B build -A x64 -DBUILD_TESTING=ON
+      - name: Compile release
+        run: cmake --build build --config Release --parallel
+      - name: Test protocol and cryptography
+        run: ctest --test-dir build -C Release --output-on-failure
+      - name: Download and validate official Tailscale MSI
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Path vendor -Force | Out-Null
+          $url = 'https://dl.tailscale.com/stable/tailscale-setup-1.104.7-amd64.msi'
+          Invoke-WebRequest -Uri $url -OutFile vendor/tailscale-amd64.msi
+          $sig = Get-AuthenticodeSignature vendor/tailscale-amd64.msi
+          if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Subject -notmatch 'Tailscale') { throw 'MSI signature verification failed' }
+          Get-FileHash vendor/tailscale-amd64.msi -Algorithm SHA256
+      - name: Package two single-file installers
+        shell: pwsh
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { throw 'Inno Setup 6 missing from runner' }
+          foreach ($role in @('Master','Agent')) {
+            & $iscc "/DRole=$role" installer/bundle.iss
+            if ($LASTEXITCODE -ne 0) { throw "Installer compile failed: $role" }
+          }
+          Get-ChildItem dist -Filter *.exe | Get-FileHash -Algorithm SHA256 | ForEach-Object { "$($_.Hash)  $([IO.Path]::GetFileName($_.Path))" } | Set-Content dist/SHA256SUMS.txt
+          Copy-Item HUONG-DAN-V5.4.md dist/
+      - name: Smoke test clean LAN-only installers on Windows runner
+        shell: pwsh
+        timeout-minutes: 12
+        run: |
+          $ErrorActionPreference = 'Stop'
+          New-Item -ItemType Directory -Force -Path smoke-logs | Out-Null
+          $root = Join-Path $env:ProgramFiles 'PhamHung Link'
+          if (Test-Path $root) { throw 'Expected clean disposable CI runner' }
+          foreach ($role in @('Master','Agent')) {
+            $exe = Join-Path $PWD "dist/PhamHung-$role-Setup.exe"
+            $log = Join-Path $PWD "smoke-logs/$role.log"
+            $p = Start-Process -FilePath $exe -ArgumentList @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/LANONLY=1',"/LOG=`"$log`"") -PassThru
+            if (-not $p.WaitForExit(240000)) { $p.Kill(); throw "$role installer timed out (CI only)" }
+            if ($p.ExitCode -ne 0) { throw "$role installer exit $($p.ExitCode)" }
+            if (-not (Test-Path (Join-Path $root "PhamHung-$role.exe"))) { throw "$role installed EXE missing" }
+            if (-not (Select-String -Path $log -SimpleMatch 'Setup helper exit: 0' -Quiet)) { throw "$role helper success not logged" }
+          }
+          if (-not (Test-Path (Join-Path $root 'Apps'))) { throw 'Apps directory missing' }
+          if (-not (Test-Path (Join-Path $root 'PhamHung-GameUpdate.exe'))) { throw 'Game updater helper missing' }
+          if (-not (Get-ScheduledTask -TaskName 'PhamHungLink-Agent' -ErrorAction Stop)) { throw 'Agent task not registered' }
+          # Test an in-place reinstall on the same disposable runner (no interactive launch).
+          $log = Join-Path $PWD 'smoke-logs/Master-reinstall.log'
+          $p = Start-Process -FilePath (Join-Path $PWD 'dist/PhamHung-Master-Setup.exe') -ArgumentList @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/LANONLY=1',"/LOG=`"$log`"") -PassThru
+          if (-not $p.WaitForExit(240000)) { $p.Kill(); throw 'Master reinstall timed out (CI only)' }
+          if ($p.ExitCode -ne 0) { throw "Master reinstall exit $($p.ExitCode)" }
+      - name: Upload installer smoke logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Windows-Installer-Smoke-Logs
+          path: smoke-logs/
+          if-no-files-found: ignore
+      - name: Upload two installers
+        uses: actions/upload-artifact@v4
+        with:
+          name: MANAGERMIR4v5.5.1-All-In-One-x64
+          path: dist/
+          if-no-files-found: error
