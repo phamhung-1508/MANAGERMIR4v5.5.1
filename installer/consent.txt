@@ -1,0 +1,10 @@
+PhamHung Link V3.3 - All In One
+
+Install only on a PC you own or are authorized to manage.
+Setup installs the official Tailscale VPN when absent. Agent setup registers a visible elevated logon task. Master setup creates restricted inbound firewall rules for TCP 47321. Windows requires administrator consent.
+
+The optional dedicated-VPN setting changes the Tailscale service startup to Manual and stops it when PhamHung Link closes normally. This disconnects ALL Tailscale traffic on this PC, including remote desktop. Do not enable it on a shared VPN, exit node, or subnet router. One PhamHung role per PC is recommended.
+
+Existing Tailscale installations are left intact. If the VPN installer fails, LAN setup continues. After installation, enter the optional VPN Auth Key in the Master or Agent window. No key is bundled. Pair each Agent separately using its PhamHung Link key. Uninstalling PhamHung Link does not uninstall Tailscale or delete its VPN account.
+
+The VPN page also offers permission to start the four required Windows network services and re-enable only those that are disabled. Clear this option if the PC is managed by a policy that disallows those changes. Silent installation does not restore disabled services.
