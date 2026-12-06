@@ -59,7 +59,7 @@ static inline int tool_component(const wchar_t *p,size_t n){
 /* Paths are relative to the Apps root. No traversal, ADS, short aliases, devices. */
 static inline int tool_relative(const wchar_t *p){size_t n=0;while(n<TOOL_REL&&p[n])n++;if(!n||n==TOOL_REL)return 0;size_t start=0;unsigned depth=0;for(size_t i=0;i<=n;i++)if(i==n||p[i]==L'\\'){if(!tool_component(p+start,i-start)||++depth>24)return 0;start=i+1;}return 1;}
 static inline int tool_budget(uint64_t total,uint64_t next,unsigned count){return count<TOOL_FILE_LIMIT&&total<=TOOL_BYTES_LIMIT&&next<=TOOL_BYTES_LIMIT-total;}
-static inline int tool_challenge(const unsigned char *n){return n[16]=='T'&&n[19]=='!'&&((n[17]=='4'&&n[18]=='9')||(n[17]=='5'&&n[18]=='1')); }
+static inline int tool_challenge(const unsigned char *n){return n[16]=='T'&&n[19]=='!'&&((n[17]=='4'&&n[18]=='9')||(n[17]=='5'&&(n[18]=='1'||n[18]=='6'))); }
 static inline void tool_mark(unsigned char *n){n[16]='T';n[17]='4';n[18]='9';n[19]='!';}
 /* Per top-level item, including newly introduced files/directories. */
 static inline int tool_restore_item(int had,int root,int backup,int staged){

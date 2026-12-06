@@ -14,6 +14,7 @@ int main(void){
  CHECK(!resource_data_valid(101,50,5,10,0));CHECK(!resource_data_valid(1,1,11,10,0));CHECK(!resource_data_valid(1,1,0,0,0));CHECK(!resource_data_valid(1,1,1,2,2));
  int order[PH_COLUMN_COUNT];for(int i=0;i<PH_COLUMN_COUNT;i++)order[i]=i;CHECK(resource_column_order_valid(order,PH_COLUMN_COUNT));
  int a=order[0];order[0]=order[13];order[13]=a;CHECK(resource_column_order_valid(order,PH_COLUMN_COUNT));order[1]=order[0];CHECK(!resource_column_order_valid(order,PH_COLUMN_COUNT));order[1]=-1;CHECK(!resource_column_order_valid(order,PH_COLUMN_COUNT));
+ int old14[14];for(int i=0;i<14;i++)old14[i]=13-i;CHECK(resource_column_order_valid(old14,14));old14[0]=14;CHECK(!resource_column_order_valid(old14,14));
  int old[13];for(int i=0;i<13;i++)old[i]=i;CHECK(resource_column_order_valid(old,13));CHECK(!resource_column_order_valid(old,12));
  unsigned char nonce[32];memset(nonce,0xA5,sizeof(nonce));CHECK(!resource_challenge(nonce));resource_mark_challenge(nonce);CHECK(resource_challenge(nonce));for(int i=16;i<32;i++)CHECK(nonce[i]==0xA5);nonce[4]^=1;CHECK(!resource_challenge(nonce));
  CHECK(!resource_command(12)&&!resource_command(13)&&resource_command(14)&&resource_command(15)&&resource_command(16)&&!resource_command(17));
