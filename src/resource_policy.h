@@ -3,7 +3,7 @@
 #include <stdint.h>
 #include <string.h>
 #define PH_UNKNOWN_PERCENT UINT32_MAX
-#define PH_COLUMN_COUNT 14
+#define PH_COLUMN_COUNT 15
 /* Legacy command numbers 12/13 belong to the retired V4.0 updater. */
 #define CMD_CPU_OPTIMIZE 14
 #define CMD_RAM_CPU 15
@@ -18,7 +18,7 @@ static inline uint32_t resource_cpu_percent(uint64_t old_idle,uint64_t old_kerne
 static inline int resource_percent_valid(uint32_t n){return n<=100||n==PH_UNKNOWN_PERCENT;}
 static inline int resource_color(uint32_t n){return n>100?0:n>=85?3:n>=65?2:1;}
 static inline int resource_column_order_valid(const int *order,int n){
- if(n!=PH_COLUMN_COUNT&&n!=13)return 0;
+ if(n!=PH_COLUMN_COUNT&&n!=14&&n!=13)return 0;
  unsigned seen=0;
  for(int i=0;i<n;i++){if(order[i]<0||order[i]>=n)return 0;unsigned bit=1u<<order[i];if(seen&bit)return 0;seen|=bit;}
  return 1;

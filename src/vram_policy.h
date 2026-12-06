@@ -49,4 +49,19 @@ static inline int vram_action(int verified,unsigned sightings,unsigned attempts,
  if(now>=sent&&now-sent>=4000){if(attempts==1)return VRAM_FALLBACK;if(attempts==2)return VRAM_CLOSE;if(attempts==3)return VRAM_SYNC_CLICK;if(attempts==4)return VRAM_SYSTEM_CLOSE;}
  return VRAM_WAIT;
 }
+/* V5.6: monotonic consecutive failed probes, never count a sampling gap. */
+#define WD_INTERVAL_MS UINT64_C(10000)
+#define WD_CONFIRM_MS UINT64_C(60000)
+#define WD_GRACE_100NS UINT64_C(1800000000)
+#define WD_MAX_GAP_MS UINT64_C(18000)
+typedef struct {uint64_t first,last;unsigned samples;} WdPolicy;
+static inline int wd_observe(WdPolicy *p,int bad,uint64_t now){
+ if(!bad){p->first=p->last=0;p->samples=0;return 0;}
+ if(!p->samples||now<p->last||now-p->last>WD_MAX_GAP_MS){p->first=now;p->samples=1;}
+ else if(now>p->last&&p->samples<1000)p->samples++;
+ p->last=now;
+ return p->samples>=7&&now>=p->first&&now-p->first>=WD_CONFIRM_MS;
+}
+static inline int wd_age_ok(uint64_t now,uint64_t born){return now>=born&&now-born>=WD_GRACE_100NS;}
+
 #endif

@@ -185,4 +185,45 @@ static void vram_tick(void){
  }
  vram_scan_log(active);
 }
+#ifdef PH_WATCHDOG56_AGENT
+/* V5.6: worker performs bounded read-only probes; UI owns all destructive
+   operations and existing maintenance gates. No process kill on worker. */
+#define WD_MENU_ID 5601
+#define WD_MAX 128
+typedef struct {HWND hwnd;DWORD pid;FILETIME born;WdPolicy policy;BOOL seen;} WdTrack;
+typedef struct {HWND hwnd;DWORD pid;FILETIME born;} WdItem;
+typedef struct {LONG epoch;ULONGLONG sampled;unsigned count;WdItem item[WD_MAX];} WdBatch;
+typedef struct {HANDLE process;DWORD pid;wchar_t title[96];} WdPending;
+static WdTrack wd_tracks[WD_MAX]; /* worker-only */
+static WdPending wd_pending[WD_MAX]; /* UI-only */
+static WdBatch wd_ready;
+static volatile LONG wd_epoch,wd_run;
+static HANDLE wd_worker;
+static uint64_t wd_closed;
+static BOOL wd_enabled=TRUE,wd_known=TRUE,wd_dirty;
+static unsigned wd_cursor;
+static BOOL wd_active(void){return wd_enabled&&wd_known&&vram_active()&&!game_helper&&!rs_busy();}
+static uint64_t wd_ft(FILETIME f){return ((uint64_t)f.dwHighDateTime<<32)|f.dwLowDateTime;}
+static void wd_save(void){if(wd_dirty&&save_secret(HKEY_LOCAL_MACHINE,REG_AGENT,L"HungClosed56",(const BYTE*)&wd_closed,sizeof(wd_closed)))wd_dirty=FALSE;}
+static void wd_boot(void){DWORD v=1;if(secret_exists(HKEY_LOCAL_MACHINE,REG_AGENT,L"HungEnabled56")){if(!load_secret(HKEY_LOCAL_MACHINE,REG_AGENT,L"HungEnabled56",(BYTE*)&v,sizeof(v))||v>1)v=0;}wd_enabled=v!=0;if(secret_exists(HKEY_LOCAL_MACHINE,REG_AGENT,L"HungClosed56")&&(!load_secret(HKEY_LOCAL_MACHINE,REG_AGENT,L"HungClosed56",(BYTE*)&wd_closed,sizeof(wd_closed))||wd_closed==UINT64_MAX))wd_known=FALSE;}
+static uint64_t wd_count(void){return wd_known&&!wd_dirty?wd_closed:UINT64_MAX;}
+static BOOL wd_window(HWND h,DWORD *pid,wchar_t *title){wchar_t cls[96];*pid=0;if(!IsWindowVisible(h)||GetWindowTextW(h,title,96)<=0||!app_game_title(title)||!GetClassNameW(h,cls,96)||!app_equal(cls,L"UnrealWindow"))return FALSE;GetWindowThreadProcessId(h,pid);return *pid&&*pid!=GetCurrentProcessId();}
+static BOOL wd_hung(HWND h){DWORD_PTR result=0;if(!IsHungAppWindow(h))return FALSE;SetLastError(ERROR_SUCCESS);if(SendMessageTimeoutW(h,WM_NULL,0,0,SMTO_ABORTIFHUNG|SMTO_BLOCK|SMTO_ERRORONEXIT,100,&result))return FALSE;DWORD e=GetLastError();return (e==ERROR_SUCCESS||e==ERROR_TIMEOUT)&&IsHungAppWindow(h);}
+static BOOL CALLBACK wd_probe(HWND h,LPARAM param){WdBatch *b=(WdBatch*)param;DWORD pid;wchar_t title[96];if(InterlockedCompareExchange(&wd_epoch,0,0)!=b->epoch||WaitForSingleObject(stop_event,0)!=WAIT_TIMEOUT)return FALSE;if(!wd_window(h,&pid,title)||!wd_hung(h))return TRUE;HANDLE p=OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION|SYNCHRONIZE,FALSE,pid);if(!p)return TRUE;FILETIME born,now;GetSystemTimeAsFileTime(&now);BOOL ok=WaitForSingleObject(p,0)==WAIT_TIMEOUT&&process_birth(p,&born)&&wd_age_ok(wd_ft(now),wd_ft(born));CloseHandle(p);if(!ok)return TRUE;
+ WdTrack *t=NULL,*empty=NULL;for(unsigned i=0;i<WD_MAX;i++){WdTrack *q=&wd_tracks[i];if(!q->hwnd&&!empty)empty=q;if(q->hwnd==h&&q->pid==pid&&!CompareFileTime(&q->born,&born)){t=q;break;}}if(!t){t=empty;if(!t)return TRUE;ZeroMemory(t,sizeof(*t));t->hwnd=h;t->pid=pid;t->born=born;}t->seen=TRUE;if(wd_observe(&t->policy,TRUE,GetTickCount64())&&b->count<WD_MAX){WdItem *v=&b->item[b->count++];v->hwnd=h;v->pid=pid;v->born=born;}return TRUE;}
+static DWORD WINAPI wd_loop(LPVOID unused){(void)unused;LONG prev=-1;ULONGLONG last=0;while(WaitForSingleObject(stop_event,250)==WAIT_TIMEOUT){LONG epoch=InterlockedCompareExchange(&wd_epoch,0,0);if(epoch!=prev){ZeroMemory(wd_tracks,sizeof(wd_tracks));last=0;prev=epoch;}if(!InterlockedCompareExchange(&wd_run,0,0))continue;ULONGLONG now=GetTickCount64();if(last&&now-last<WD_INTERVAL_MS)continue;last=now;WdBatch b={0};b.epoch=epoch;for(unsigned i=0;i<WD_MAX;i++)wd_tracks[i].seen=FALSE;BOOL complete=EnumWindows(wd_probe,(LPARAM)&b);for(unsigned i=0;i<WD_MAX;i++)if(!wd_tracks[i].seen)ZeroMemory(&wd_tracks[i],sizeof(wd_tracks[i]));if(!complete||epoch!=InterlockedCompareExchange(&wd_epoch,0,0))continue;b.sampled=GetTickCount64();EnterCriticalSection(&lock);wd_ready=b;LeaveCriticalSection(&lock);}
+ return 0;}
+static void wd_gate(void){LONG value=wd_active()?1:0;if(InterlockedExchange(&wd_run,value)!=value)InterlockedIncrement(&wd_epoch);}
+static void wd_log(DWORD pid,const wchar_t *title,const wchar_t *event){wchar_t line[256];SYSTEMTIME t;HKEY k;GetLocalTime(&t);swprintf_s(line,256,L"%04u-%02u-%02u %02u:%02u:%02u | %ls PID=%lu | %ls | %llu",t.wYear,t.wMonth,t.wDay,t.wHour,t.wMinute,t.wSecond,title,(unsigned long)pid,event,(unsigned long long)wd_closed);if(RegCreateKeyExW(HKEY_LOCAL_MACHINE,REG_AGENT,0,NULL,0,KEY_SET_VALUE,NULL,&k,NULL)==ERROR_SUCCESS){RegSetValueExW(k,L"LastHung56",0,REG_SZ,(const BYTE*)line,(DWORD)((wcslen(line)+1)*sizeof(wchar_t)));RegCloseKey(k);} }
+static BOOL CALLBACK wd_unique(HWND h,LPARAM lp){DWORD pid=0;wchar_t title[96];WdItem *v=(WdItem*)lp;GetWindowThreadProcessId(h,&pid);if(pid==v->pid&&h!=v->hwnd&&GetWindowTextW(h,title,96)>0&&app_game_title(title))return FALSE;return TRUE;}
+static void wd_confirm(void){for(unsigned i=0;i<WD_MAX;i++){WdPending *q=&wd_pending[i];if(!q->process)continue;DWORD r=WaitForSingleObject(q->process,0);if(r==WAIT_TIMEOUT)continue;if(r==WAIT_OBJECT_0){wd_closed=vram_count_next(wd_closed);wd_dirty=TRUE;wd_save();wd_log(q->pid,q->title,L"TERMINATED");note(L"WATCHDOG: đã tắt MIR4 bị treo.");}else wd_log(q->pid,q->title,L"WAIT_FAILED");CloseHandle(q->process);ZeroMemory(q,sizeof(*q));}}
+static void wd_tick(void){wd_confirm();wd_save();wd_gate();if(!wd_active()||wd_dirty)return;WdBatch b;EnterCriticalSection(&lock);b=wd_ready;wd_ready.count=0;LeaveCriticalSection(&lock);if(b.epoch!=InterlockedCompareExchange(&wd_epoch,0,0)||GetTickCount64()-b.sampled>3000)return;
+ unsigned attempted=0,start=b.count?wd_cursor%b.count:0;for(unsigned i=0;i<b.count&&attempted<4;i++){unsigned index=(start+i)%b.count;WdItem *v=&b.item[index];wd_cursor=index+1;DWORD pid;FILETIME birth;wchar_t title[96];if(!wd_active()||!wd_window(v->hwnd,&pid,title)||pid!=v->pid||!IsHungAppWindow(v->hwnd))continue;WdPending *slot=NULL;BOOL duplicate=FALSE;for(unsigned j=0;j<WD_MAX;j++){if(wd_pending[j].process&&wd_pending[j].pid==pid)duplicate=TRUE;if(!wd_pending[j].process&&!slot)slot=&wd_pending[j];}if(duplicate||!slot)continue;attempted++;
+ HANDLE verified=vram_owner(pid,&birth);if(!verified)continue;if(CompareFileTime(&birth,&v->born)||!EnumWindows(wd_unique,(LPARAM)v)){CloseHandle(verified);continue;}
+ HANDLE target=OpenProcess(PROCESS_TERMINATE|PROCESS_QUERY_LIMITED_INFORMATION|SYNCHRONIZE,FALSE,pid);if(target){DWORD fresh=0;FILETIME actual;wchar_t final_title[96];if(wd_active()&&WaitForSingleObject(verified,0)==WAIT_TIMEOUT&&WaitForSingleObject(target,0)==WAIT_TIMEOUT&&process_birth(target,&actual)&&!CompareFileTime(&actual,&birth)&&same_user(target)&&same_session(pid)&&wd_window(v->hwnd,&fresh,final_title)&&fresh==pid&&!wcscmp(title,final_title)&&wd_hung(v->hwnd)&&TerminateProcess(target,1)){slot->process=target;slot->pid=pid;wcscpy_s(slot->title,96,title);target=NULL;wd_log(pid,title,L"TERMINATE_REQUESTED");}if(target)CloseHandle(target);}CloseHandle(verified);
+ }}
+static void wd_toggle(void){DWORD value=wd_enabled?0:1;if(save_secret(HKEY_LOCAL_MACHINE,REG_AGENT,L"HungEnabled56",(const BYTE*)&value,sizeof(value))){wd_enabled=value!=0;InterlockedExchange(&wd_run,0);InterlockedIncrement(&wd_epoch);CheckMenuItem(GetMenu(win),WD_MENU_ID,MF_BYCOMMAND|(wd_enabled?MF_CHECKED:MF_UNCHECKED));note(wd_enabled?L"WATCHDOG: ON (10s / 60s / 180s)":L"WATCHDOG: OFF");}else note(L"WATCHDOG: không lưu được cấu hình.");}
+static void wd_shutdown(void){InterlockedExchange(&wd_run,0);InterlockedIncrement(&wd_epoch);if(wd_worker){WaitForSingleObject(wd_worker,INFINITE);CloseHandle(wd_worker);}wd_confirm();wd_save();for(unsigned i=0;i<WD_MAX;i++)if(wd_pending[i].process)CloseHandle(wd_pending[i].process);}
+
+#endif
 #endif

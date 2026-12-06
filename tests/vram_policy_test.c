@@ -22,5 +22,6 @@ int main(void){
  CHECK(vram_button_id(1)&&vram_button_id(101)&&vram_button_id(2)&&!vram_button_id(0)&&!vram_button_id(-1)&&!vram_button_id(65536));
  CHECK(vram_command_first(1,0)&&!vram_command_first(1,1)&&!vram_command_first(101,0)&&vram_command_first(101,1));
  CHECK(vram_confirmed(1,1,1,12000,0));CHECK(!vram_confirmed(1,1,1,12001,0));CHECK(!vram_confirmed(0,1,1,1,0));CHECK(!vram_confirmed(1,0,1,1,0));CHECK(!vram_confirmed(1,1,0,1,0));CHECK(vram_count_next(0)==1&&vram_count_next(UINT64_MAX-1)==UINT64_MAX-1);
+ WdPolicy p={0};for(uint64_t i=0;i<6;i++)CHECK(!wd_observe(&p,1,i*10000));CHECK(wd_observe(&p,1,60000));CHECK(!wd_observe(&p,0,70000));CHECK(!wd_observe(&p,1,80000));CHECK(!wd_observe(&p,1,100000));CHECK(p.samples==1);CHECK(!wd_observe(&p,1,99999));CHECK(p.samples==1);CHECK(wd_age_ok(1800000000,0)&&!wd_age_ok(1799999999,0)&&!wd_age_ok(0,1));
  return 0;
 }
